@@ -1323,16 +1323,34 @@ export default function StatCalculator() {
   }
 
   function saveLineup() {
-    const name = saveName.trim() || `Lineup ${state.lineups.length + 1}`;
-    const id = newLineupId();
-    setState((current) => ({
-      ...current,
-      activeLineupId: id,
-      lineups: [
-        ...current.lineups,
-        { id, name, board: cloneBoard(current.board) },
-      ],
-    }));
+    const targetId = picker?.type === "save" ? picker.targetId || null : null;
+    const existing = targetId
+      ? state.lineups.find((row) => row.id === targetId)
+      : null;
+    const name =
+      saveName.trim() ||
+      existing?.name ||
+      `Lineup ${state.lineups.length + 1}`;
+    const snapshot = cloneBoard(board);
+    if (existing) {
+      setState((current) => ({
+        ...current,
+        activeLineupId: existing.id,
+        lineups: current.lineups.map((row) =>
+          row.id === existing.id ? { ...row, name, board: snapshot } : row
+        ),
+      }));
+    } else {
+      const id = newLineupId();
+      setState((current) => ({
+        ...current,
+        activeLineupId: id,
+        lineups: [
+          ...current.lineups,
+          { id, name, board: snapshot },
+        ],
+      }));
+    }
     setSaveName("");
     setPicker(null);
   }
@@ -2417,21 +2435,54 @@ export default function StatCalculator() {
     }
 
     if (picker.type === "save") {
+      const targetId = picker.targetId || null;
+      const updating = Boolean(
+        targetId && state.lineups.some((row) => row.id === targetId)
+      );
       return (
         <Modal title="Save lineup" onClose={() => setPicker(null)}>
+          {state.lineups.length ? (
+            <label className="sc-save-label">
+              Save to
+              <select
+                className="sc-save-input"
+                value={targetId || ""}
+                onChange={(event) => {
+                  const nextId = event.target.value || null;
+                  const row = nextId
+                    ? state.lineups.find((item) => item.id === nextId)
+                    : null;
+                  setSaveName(row?.name || "");
+                  setPicker({ ...picker, targetId: nextId });
+                }}
+              >
+                <option value="">New lineup</option>
+                {state.lineups.map((row) => (
+                  <option key={row.id} value={row.id}>
+                    Update · {row.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <label className="sc-save-label">
             Lineup name
             <input
               className="sc-save-input"
               type="text"
               value={saveName}
-              placeholder={`Lineup ${state.lineups.length + 1}`}
+              placeholder={
+                updating
+                  ? state.lineups.find((row) => row.id === targetId)?.name ||
+                    "Lineup"
+                  : `Lineup ${state.lineups.length + 1}`
+              }
               onChange={(event) => setSaveName(event.target.value)}
             />
           </label>
           <div className="row-actions">
             <button className="gold-btn" type="button" onClick={saveLineup}>
-              Save
+              {updating ? "Update" : "Save"}
             </button>
           </div>
         </Modal>
@@ -4173,8 +4224,15 @@ export default function StatCalculator() {
                   className="gold-btn"
                   type="button"
                   onClick={() => {
-                    setSaveName("");
-                    setPicker({ type: "save" });
+                    setSaveName(
+                      state.lineups.find(
+                        (row) => row.id === state.activeLineupId
+                      )?.name || ""
+                    );
+                    setPicker({
+                      type: "save",
+                      targetId: state.activeLineupId || null,
+                    });
                   }}
                 >
                   Save
