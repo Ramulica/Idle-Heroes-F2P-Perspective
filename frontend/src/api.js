@@ -90,11 +90,11 @@ export const api = {
       body: JSON.stringify({ state }),
     }),
   getStatCalc: () => request("/api/stat-calculator/"),
-  saveStatCalc: (state) =>
+  saveStatCalc: (state, { forceClear = false } = {}) =>
     request("/api/stat-calculator/", {
       method: "PUT",
       silent: true,
-      body: JSON.stringify({ state }),
+      body: JSON.stringify({ state, forceClear: Boolean(forceClear) }),
     }),
   getAuctionHouse: () => request("/api/auction-house/"),
   saveAuctionHouse: (state) =>

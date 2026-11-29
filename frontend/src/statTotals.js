@@ -335,25 +335,24 @@ function collectImprintInfusion(slot) {
   return map;
 }
 
-function collectTeamAura(aura, slotIndex) {
+function collectTeamAura(aura) {
   const map = emptyMap();
-  if (!aura) return map;
-  const faction = aura.slotFactions?.[slotIndex];
-  if (faction) {
-    if (faction.damageReduction) {
-      addRow(map, {
-        stat: "Damage Reduction",
-        value: faction.damageReduction,
-        unit: "%",
-      });
-    }
-    if (faction.controlImmunity) {
-      addRow(map, {
-        stat: "Control Immunity",
-        value: faction.controlImmunity,
-        unit: "%",
-      });
-    }
+  // Faction aura is a team-wide buff; needs a full 6-hero lineup.
+  if (!aura?.fullTeam) return map;
+  const totals = aura.totals || {};
+  if (totals.damageReduction) {
+    addRow(map, {
+      stat: "Damage Reduction",
+      value: totals.damageReduction,
+      unit: "%",
+    });
+  }
+  if (totals.controlImmunity) {
+    addRow(map, {
+      stat: "Control Immunity",
+      value: totals.controlImmunity,
+      unit: "%",
+    });
   }
   return map;
 }
@@ -527,7 +526,7 @@ export function computeHeroStatBreakdown(
     // Speed first; combat T2/T3 filled after Energy is known.
     tree_of_origin: collectTreeOfOrigin(slot, { combatRound: "start" }),
     imprint_infusion: collectImprintInfusion(slot),
-    team_aura: heroOf(slot?.heroId) ? collectTeamAura(aura, slotIndex) : emptySourceMap(),
+    team_aura: heroOf(slot?.heroId) ? collectTeamAura(aura) : emptySourceMap(),
     monster: heroOf(slot?.heroId) ? collectMonster(monster) : emptySourceMap(),
     frame: collectFrame(slot, frame),
     train: collectTrain(slot, train, gameModeId),

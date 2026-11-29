@@ -367,6 +367,22 @@ def _stat_calculator_progress(state):
     )
 
 
+def _stat_calculator_hero_count(state):
+    if not isinstance(state, dict):
+        return 0
+    board = state.get("board") or {}
+    if not isinstance(board, dict):
+        return 0
+    slots = board.get("slots") or []
+    if not isinstance(slots, list):
+        return 0
+    return sum(
+        1
+        for slot in slots
+        if isinstance(slot, dict) and slot.get("heroId")
+    )
+
+
 @require_http_methods(["GET", "PUT", "PATCH"])
 def stat_calculator(request):
     if not request.user.is_authenticated:
@@ -379,10 +395,16 @@ def stat_calculator(request):
     data = _json_body(request)
     incoming = data.get("state") or {}
     existing = profile.stat_calculator or {}
-    if not _stat_calculator_progress(incoming) and _stat_calculator_progress(
-        existing
-    ):
-        return JsonResponse({"state": existing})
+    force_clear = bool(data.get("forceClear"))
+    existing_heroes = _stat_calculator_hero_count(existing)
+    incoming_heroes = _stat_calculator_hero_count(incoming)
+    # Never clobber a real lineup with an empty / near-empty board unless
+    # the client explicitly confirmed Clear board (forceClear).
+    if _stat_calculator_progress(existing) and not force_clear:
+        if not _stat_calculator_progress(incoming):
+            return JsonResponse({"state": existing})
+        if existing_heroes >= 4 and incoming_heroes <= 1:
+            return JsonResponse({"state": existing})
     profile.stat_calculator = incoming if isinstance(incoming, dict) else {}
     profile.save(update_fields=["stat_calculator"])
     return JsonResponse({"state": profile.stat_calculator})

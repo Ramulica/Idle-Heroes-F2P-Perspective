@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { useAuth } from "./auth";
 import {
+  backupStatCalculator,
   defaultStatCalculator,
   hasStatCalculatorProgress,
   normalizeStatCalculator,
   readStatCalculator,
+  readStatCalculatorBackup,
   writeStatCalculator,
 } from "./statCalculator";
 
@@ -15,6 +17,7 @@ let canSave = false;
 let guestMode = null;
 let loadToken = 0;
 let saveTimer = null;
+let pendingForceClear = false;
 const listeners = new Set();
 
 function emit() {
@@ -25,6 +28,11 @@ function persistLocal(state) {
   writeStatCalculator(state);
 }
 
+function heroCount(state) {
+  const slots = state?.board?.slots || [];
+  return slots.reduce((n, slot) => n + (slot?.heroId ? 1 : 0), 0);
+}
+
 export function flushStatCalcSave() {
   window.clearTimeout(saveTimer);
   saveTimer = null;
@@ -33,7 +41,9 @@ export function flushStatCalcSave() {
     persistLocal(current);
     return Promise.resolve();
   }
-  return api.saveStatCalc(current).catch(() => {});
+  const forceClear = pendingForceClear;
+  pendingForceClear = false;
+  return api.saveStatCalc(current, { forceClear }).catch(() => {});
 }
 
 export function resetStatCalcStore() {
@@ -56,12 +66,24 @@ function scheduleSave() {
   window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
     saveTimer = null;
-    api.saveStatCalc(current).catch(() => {});
+    const forceClear = pendingForceClear;
+    pendingForceClear = false;
+    api.saveStatCalc(current, { forceClear }).catch(() => {});
   }, 400);
 }
 
-function applyState(next) {
-  current = normalizeStatCalculator(next);
+function applyState(next, { forceClear = false } = {}) {
+  const normalized = normalizeStatCalculator(next);
+  if (
+    forceClear ||
+    (hasStatCalculatorProgress(current) &&
+      heroCount(normalized) < heroCount(current) &&
+      heroCount(normalized) <= 1)
+  ) {
+    backupStatCalculator(current);
+  }
+  if (forceClear) pendingForceClear = true;
+  current = normalized;
   emit();
   scheduleSave();
 }
@@ -98,6 +120,26 @@ function ensureLoaded(guest) {
         emit();
         scheduleSave();
         return;
+      }
+      // Prefer the richer local board if server looks wiped to 0–1 heroes.
+      if (
+        hasStatCalculatorProgress(local) &&
+        heroCount(local) >= 4 &&
+        heroCount(server) <= 1
+      ) {
+        backupStatCalculator(server);
+        current = local;
+        storeLoaded = true;
+        canSave = true;
+        emit();
+        scheduleSave();
+        return;
+      }
+      if (
+        hasStatCalculatorProgress(local) &&
+        heroCount(server) < heroCount(local)
+      ) {
+        backupStatCalculator(local);
       }
       current = server;
       storeLoaded = true;
@@ -143,11 +185,17 @@ export function useStatCalculator() {
     };
   }, [guest]);
 
-  function setStatState(updater) {
+  function setStatState(updater, options) {
     const next =
       typeof updater === "function" ? updater(current) : updater;
-    applyState(next);
+    applyState(next, options);
   }
 
-  return { guest, state, setState: setStatState, loaded };
+  return {
+    guest,
+    state,
+    setState: setStatState,
+    loaded,
+    backup: readStatCalculatorBackup(),
+  };
 }

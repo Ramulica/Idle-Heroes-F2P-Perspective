@@ -1291,12 +1291,15 @@ export default function StatCalculator() {
 
   const factionAura = boardStats.aura;
 
-  function updateBoard(nextBoard) {
-    setState((current) => ({
-      ...current,
-      board: cloneBoard(nextBoard),
-      activeLineupId: null,
-    }));
+  function updateBoard(nextBoard, options) {
+    setState(
+      (current) => ({
+        ...current,
+        board: cloneBoard(nextBoard),
+        activeLineupId: null,
+      }),
+      options
+    );
   }
 
   function patchProgress(slotIndex, partial) {
@@ -4185,7 +4188,16 @@ export default function StatCalculator() {
                 <button
                   className="tan-btn"
                   type="button"
-                  onClick={() => updateBoard(emptyBoard())}
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        "Clear the whole board? This will also clear the saved board on your account."
+                      )
+                    ) {
+                      return;
+                    }
+                    updateBoard(emptyBoard(), { forceClear: true });
+                  }}
                 >
                   Clear board
                 </button>

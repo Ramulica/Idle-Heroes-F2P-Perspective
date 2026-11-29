@@ -645,6 +645,7 @@ export {
 };
 
 export const STORAGE_KEY = "ih-stat-calculator";
+export const BACKUP_STORAGE_KEY = "ih-stat-calculator-backup";
 
 export function emptySlot() {
   return {
@@ -779,6 +780,35 @@ export function writeStatCalculator(state) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeStatCalculator(state)));
   } catch {
     /* ignore */
+  }
+}
+
+/** Keep a recoverable copy before Clear board / server overwrite. */
+export function backupStatCalculator(state) {
+  try {
+    if (!hasStatCalculatorProgress(state)) return;
+    localStorage.setItem(
+      BACKUP_STORAGE_KEY,
+      JSON.stringify({
+        savedAt: Date.now(),
+        state: normalizeStatCalculator(state),
+      })
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+export function readStatCalculatorBackup() {
+  try {
+    const raw = localStorage.getItem(BACKUP_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const state = normalizeStatCalculator(parsed?.state || parsed || {});
+    if (!hasStatCalculatorProgress(state)) return null;
+    return { savedAt: Number(parsed?.savedAt) || null, state };
+  } catch {
+    return null;
   }
 }
 
