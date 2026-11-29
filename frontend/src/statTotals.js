@@ -238,12 +238,15 @@ function collectEnables(slot, gameModeId = null) {
   (slot?.enables || []).forEach((id, index) => {
     if (!id) return;
     const rows = resolveEnableStats(id, index, infusion).filter((row) => {
-      // Enable 1/4 · A ADR only counts in a selected game mode.
+      // Enable 1/4 · A ADR / · B Precision only count in a selected game mode.
       if (
         id === "en-1a" &&
         row.stat === "All Damage Reduction" &&
         !modeActive
       ) {
+        return false;
+      }
+      if (id === "en-1b" && row.stat === "Precision" && !modeActive) {
         return false;
       }
       return true;
