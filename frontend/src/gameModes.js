@@ -25,6 +25,7 @@ export const GAME_MODE_ONLY_SOURCES = new Set([
   "monster",
   "team_aura",
   "cloud_island",
+  "frame",
 ]);
 
 export const GAME_MODES = [

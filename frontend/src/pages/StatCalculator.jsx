@@ -2091,7 +2091,8 @@ export default function StatCalculator() {
       return (
         <Modal title="Frame" onClose={() => setPicker(null)}>
           <p className="muted sc-modal-lead">
-            Pick a frame, check its stats, then Confirm. Applies to every hero.
+            Pick a frame, check its stats, then Confirm. Applies to every hero
+            only when a game mode is selected.
           </p>
           <div className="sc-frame-picker">
             {FRAME_GROUPS.map((group) => {
@@ -3402,8 +3403,8 @@ export default function StatCalculator() {
       return (
         <Modal title="Select game mode" onClose={() => setPicker(null)}>
           <p className="muted sc-modal-lead">
-            Monster, Team Aura, and Cloud Island only count when a mode is
-            selected. More mode-only buffs can plug in later.
+            Monster, Team Aura, Frame, and Cloud Island only count when a mode
+            is selected. More mode-only buffs can plug in later.
           </p>
           <PickGrid
             items={[
