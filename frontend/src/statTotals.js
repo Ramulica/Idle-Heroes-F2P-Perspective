@@ -68,9 +68,9 @@ const IGNORED_STATS = new Set(["HP", "Attack", "Fixed HP", "Fixed Attack"]);
 /**
  * Situational / niche stats — shown under “More details”, not in the main
  * summary list or primary breakdown columns.
+ * Plain Damage Reduction stays in the main list (team aura, enables, etc.).
  */
 const DETAIL_STAT_EXACT = new Set([
-  "Damage Reduction",
   "Damage Reduction Offset",
   "Damage Reduction by Attack",
 ]);
