@@ -24,6 +24,7 @@ import {
   tenantSpeedFromLevels,
 } from "./tenantsCloud";
 import { collectSkinStatRows } from "./skins";
+import { collectFrameStatRows } from "./frames";
 import { collectStarspawnStatRows } from "./starspawns";
 import { collectSigilStatRows } from "./sigils";
 import { collectTrainStatRows } from "./trainStats";
@@ -48,6 +49,7 @@ export const STAT_SOURCES = [
   { id: "imprint_infusion", label: "Imprint Infusion" },
   { id: "team_aura", label: "Team Aura" },
   { id: "monster", label: "Monster" },
+  { id: "frame", label: "Frame" },
   { id: "train", label: "Train" },
   { id: "tenants", label: "Tenants" },
   { id: "cloud_island", label: "Cloud Island" },
@@ -397,6 +399,23 @@ function collectSkin(slot) {
   return map;
 }
 
+function collectFrame(slot, frame) {
+  const map = emptyMap();
+  if (!heroOf(slot?.heroId)) return map;
+  for (const row of collectFrameStatRows(frame)) {
+    // Frame Attack/HP % count (same as skins).
+    if (row.stat === "Attack" || row.stat === "HP") {
+      const value = Number(row.value);
+      if (!Number.isFinite(value) || value === 0) continue;
+      const key = statKey(row.stat, row.unit || "");
+      map.set(key, round1((map.get(key) || 0) + value));
+      continue;
+    }
+    addRow(map, row);
+  }
+  return map;
+}
+
 function collectStarspawns(slot, starspawns) {
   const map = emptyMap();
   for (const row of collectStarspawnStatRows(slot, starspawns, heroOf)) {
@@ -486,6 +505,7 @@ export function computeHeroStatBreakdown(
   {
     aura,
     monster,
+    frame,
     cloudIsland,
     gameModeId,
     combatRound,
@@ -509,6 +529,7 @@ export function computeHeroStatBreakdown(
     imprint_infusion: collectImprintInfusion(slot),
     team_aura: heroOf(slot?.heroId) ? collectTeamAura(aura, slotIndex) : emptySourceMap(),
     monster: heroOf(slot?.heroId) ? collectMonster(monster) : emptySourceMap(),
+    frame: collectFrame(slot, frame),
     train: collectTrain(slot, train, gameModeId),
     tenants: collectTenants(slot),
     cloud_island: collectCloudIsland(slot, cloudIsland),
@@ -604,6 +625,7 @@ export function computeHeroStatBreakdown(
 export function computeBoardStatTotals(board) {
   const aura = computeFactionAura(board?.slots, heroOf);
   const monster = board?.monster || null;
+  const frame = board?.frame || null;
   const cloudIsland = board?.cloudIsland;
   const gameModeId = board?.gameModeId || null;
   const combatRound = normalizeCombatRound(board?.combatRound);
@@ -615,6 +637,7 @@ export function computeBoardStatTotals(board) {
     computeHeroStatBreakdown(slot, index, {
       aura,
       monster,
+      frame,
       cloudIsland,
       gameModeId,
       combatRound,

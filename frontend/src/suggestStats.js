@@ -414,6 +414,7 @@ function buildCtx(boardCtx) {
   return {
     aura: boardCtx?.aura || null,
     monster: boardCtx?.monster || null,
+    frame: boardCtx?.frame || null,
     cloudIsland: boardCtx?.cloudIsland,
     gameModeId: boardCtx?.gameModeId || null,
     combatRound: normalizeCombatRound(boardCtx?.combatRound),
@@ -746,6 +747,7 @@ export function suggestBoardContext(board, boardStats, slotIndex) {
     slotIndex,
     aura: boardStats?.aura || null,
     monster: board?.monster || null,
+    frame: board?.frame || null,
     cloudIsland: board?.cloudIsland,
     gameModeId: board?.gameModeId || null,
     combatRound: board?.combatRound,

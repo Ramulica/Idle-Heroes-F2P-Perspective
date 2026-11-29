@@ -630,6 +630,7 @@ import {
   normalizeTenants,
 } from "./tenantsCloud";
 import { defaultSkin, normalizeSkin } from "./skins";
+import { defaultFrame, normalizeFrame } from "./frames";
 import { normalizeCombatRound, normalizeGameModeId } from "./gameModes";
 import { defaultGuildTech, normalizeGuildTech } from "./guildTech";
 import { defaultStarspawns, normalizeStarspawns } from "./starspawns";
@@ -660,6 +661,7 @@ export function emptySlot() {
 export function emptyBoard() {
   return {
     monster: null,
+    frame: defaultFrame(),
     cloudIsland: defaultCloudIsland(),
     gameModeId: null,
     combatRound: "start",
@@ -683,6 +685,7 @@ export function cloneBoard(board) {
   const legacyTenants = Array.isArray(src.tenants) ? src.tenants : null;
   return {
     monster: normalizeMonster(src.monster, src.monsterId),
+    frame: normalizeFrame(src.frame),
     cloudIsland: normalizeCloudIsland(src.cloudIsland),
     gameModeId: normalizeGameModeId(src.gameModeId),
     combatRound: normalizeCombatRound(src.combatRound),

@@ -4435,6 +4435,133 @@ button.sc-aura-badge:hover .sc-aura-core {
   flex-shrink: 0;
 }
 
+.sc-frame-badge {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  flex-shrink: 0;
+  border-radius: 14px;
+  border: 3px solid #8a5a2a;
+  background: #efe0c4;
+  padding: 2px;
+  overflow: hidden;
+  cursor: pointer;
+  align-self: center;
+}
+
+.sc-frame-badge.filled {
+  background: #2a1a10;
+  border-color: #c9a45c;
+}
+
+.sc-frame-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.sc-frame-badge-empty {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #6b4420;
+}
+
+.sc-frame-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: min(48vh, 420px);
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.sc-frame-group h4 {
+  margin: 0 0 8px;
+  font-size: 0.92rem;
+  color: #5a3a18;
+}
+
+.sc-frame-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 8px;
+}
+
+.sc-frame-pick {
+  aspect-ratio: 1;
+  border: 2px solid #b8945a;
+  border-radius: 10px;
+  background: #2a1a10;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.sc-frame-pick img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.sc-frame-pick.selected {
+  border-color: #f0c96a;
+  box-shadow: 0 0 0 2px rgba(240, 201, 106, 0.45);
+}
+
+.sc-frame-pick.equipped {
+  outline: 2px solid #6dbf7a;
+  outline-offset: 1px;
+}
+
+.sc-frame-preview {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(90, 58, 24, 0.08);
+  border: 1px solid rgba(138, 90, 42, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sc-frame-preview-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.sc-frame-preview-head img {
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+  border-radius: 10px;
+  background: #2a1a10;
+  flex-shrink: 0;
+}
+
+.sc-frame-preview-head strong {
+  display: block;
+  margin-bottom: 6px;
+  color: #3d2610;
+}
+
+.sc-frame-stat-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: #4a3014;
+  font-size: 0.9rem;
+}
+
+.sc-frame-preview .gold-btn {
+  align-self: flex-start;
+}
+
 .sc-monster-badge {
   position: relative;
   width: 72px;
@@ -6178,6 +6305,11 @@ button.sc-aura-badge:hover .sc-aura-core {
   }
 
   .sc-monster-badge {
+    width: 64px;
+    height: 64px;
+  }
+
+  .sc-frame-badge {
     width: 64px;
     height: 64px;
   }

@@ -129,6 +129,14 @@ import {
   skinsForHero,
 } from "../skins";
 import {
+  FRAMES,
+  FRAME_GROUPS,
+  defaultFrame,
+  formatFrameStat,
+  frameOf,
+  normalizeFrame,
+} from "../frames";
+import {
   COMBAT_ROUNDS,
   GAME_MODES,
   gameModeOf,
@@ -228,6 +236,24 @@ function MonsterBadge({ monster, onClick }) {
         </>
       ) : (
         <span className="sc-monster-badge-empty">?</span>
+      )}
+    </button>
+  );
+}
+
+function FrameBadge({ frame, onClick }) {
+  const def = frameOf(normalizeFrame(frame).frameId);
+  return (
+    <button
+      type="button"
+      className={`sc-frame-badge${def ? " filled" : ""}`}
+      onClick={onClick}
+      title={def ? def.name : "Select frame"}
+    >
+      {def ? (
+        <img src={def.icon} alt={def.name} />
+      ) : (
+        <span className="sc-frame-badge-empty">Frame</span>
       )}
     </button>
   );
@@ -2049,6 +2075,101 @@ export default function StatCalculator() {
                 Clear
               </button>
             </div>
+          </div>
+        </Modal>
+      );
+    }
+
+    if (picker.type === "frame") {
+      const draft = normalizeFrame(picker.draft ?? board.frame);
+      const previewId =
+        picker.previewId !== undefined ? picker.previewId : draft.frameId;
+      const preview = frameOf(previewId);
+      return (
+        <Modal title="Frame" onClose={() => setPicker(null)}>
+          <p className="muted sc-modal-lead">
+            Pick a frame, check its stats, then Confirm. Applies to every hero.
+          </p>
+          <div className="sc-frame-picker">
+            {FRAME_GROUPS.map((group) => {
+              const items = FRAMES.filter((row) => row.group === group.id);
+              if (!items.length) return null;
+              return (
+                <section key={group.id} className="sc-frame-group">
+                  <h4>{group.label}</h4>
+                  <div className="sc-frame-grid">
+                    {items.map((row) => {
+                      const on = previewId === row.id;
+                      const equipped = draft.frameId === row.id;
+                      return (
+                        <button
+                          key={row.id}
+                          type="button"
+                          className={`sc-frame-pick${on ? " selected" : ""}${
+                            equipped ? " equipped" : ""
+                          }`}
+                          title={row.name}
+                          onClick={() =>
+                            setPicker({
+                              ...picker,
+                              previewId: row.id,
+                            })
+                          }
+                        >
+                          <img src={row.icon} alt="" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+          <div className="sc-frame-preview">
+            {preview ? (
+              <>
+                <div className="sc-frame-preview-head">
+                  <img src={preview.icon} alt="" />
+                  <div>
+                    <strong>{preview.name}</strong>
+                    <ul className="sc-frame-stat-list">
+                      {preview.stats.map((row) => (
+                        <li key={`${row.stat}-${row.value}`}>
+                          {formatFrameStat(row)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+                <button
+                  className="gold-btn"
+                  type="button"
+                  onClick={() => {
+                    updateBoard({
+                      ...board,
+                      frame: normalizeFrame({ frameId: preview.id }),
+                    });
+                    setPicker(null);
+                  }}
+                >
+                  Confirm
+                </button>
+              </>
+            ) : (
+              <p className="muted">Select a frame to preview its stats.</p>
+            )}
+          </div>
+          <div className="sc-pick-actions">
+            <button
+              className="tan-btn"
+              type="button"
+              onClick={() => {
+                updateBoard({ ...board, frame: defaultFrame() });
+                setPicker(null);
+              }}
+            >
+              Clear
+            </button>
           </div>
         </Modal>
       );
@@ -4071,6 +4192,16 @@ export default function StatCalculator() {
               </div>
             </div>
             <div className="sc-lineup-side">
+              <FrameBadge
+                frame={board.frame}
+                onClick={() =>
+                  setPicker({
+                    type: "frame",
+                    draft: normalizeFrame(board.frame),
+                    previewId: normalizeFrame(board.frame).frameId,
+                  })
+                }
+              />
               <MonsterBadge
                 monster={monster}
                 onClick={() => {
