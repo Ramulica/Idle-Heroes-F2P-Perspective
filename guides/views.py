@@ -743,6 +743,39 @@ def events_collection(request):
     return JsonResponse(_event_json(event), status=201)
 
 
+@login_required_json
+@require_http_methods(["PATCH", "PUT"])
+def event_detail(request, event_id):
+    if not _can_edit_events(request.user):
+        return JsonResponse({"error": "Only Ramulica can edit events."}, status=403)
+    try:
+        event = EventPreview.objects.get(pk=event_id)
+    except EventPreview.DoesNotExist:
+        return JsonResponse({"error": "Event not found."}, status=404)
+
+    data = _json_body(request)
+    if "name" in data:
+        name = (data.get("name") or "").strip()
+        if not name:
+            return JsonResponse({"error": "Name is required."}, status=400)
+        event.name = name
+    if "resource_type" in data:
+        resource_type = (data.get("resource_type") or "").strip()
+        if resource_type not in EVENT_RESOURCE_TYPES:
+            return JsonResponse(
+                {"error": "Pick PO, Scrolls, or Wishing Coins."}, status=400
+            )
+        event.resource_type = resource_type
+    if "date" in data:
+        raw_date = (data.get("date") or "").strip()
+        try:
+            event.date = datetime.strptime(raw_date, "%Y-%m-%d").date()
+        except ValueError:
+            return JsonResponse({"error": "Pick a valid date."}, status=400)
+    event.save()
+    return JsonResponse(_event_json(event))
+
+
 @ensure_csrf_cookie
 def spa_index(request, path=None):
     index = settings.FRONTEND_DIST / "index.html"

@@ -49,6 +49,7 @@ export default function EventPreview({ events, onChange }) {
   const canAdd =
     Boolean(user?.username === EVENT_EDITOR_USERNAME) && !user?.guest;
   const [addOpen, setAddOpen] = useState(false);
+  const [editEvent, setEditEvent] = useState(null);
   const rows = useMemo(() => {
     const cutoff = cutoffOneYearAgo();
     const sorted = sortEventsByDateDesc(events);
@@ -113,7 +114,18 @@ export default function EventPreview({ events, onChange }) {
             <span>{eventNumberLabel(event, rows.numberedIds, rows.cutoff)}</span>
             <span>{event.date || "—"}</span>
             <strong>{event.name}</strong>
-            <span>{event.resource_type || "—"}</span>
+            {canAdd ? (
+              <button
+                className="tan-btn"
+                type="button"
+                style={{ justifySelf: "start", padding: "2px 8px" }}
+                onClick={() => setEditEvent(event)}
+              >
+                {event.resource_type || "—"}
+              </button>
+            ) : (
+              <span>{event.resource_type || "—"}</span>
+            )}
           </div>
         ))}
       </div>
@@ -122,6 +134,16 @@ export default function EventPreview({ events, onChange }) {
           onClose={() => setAddOpen(false)}
           onSaved={async () => {
             setAddOpen(false);
+            await onChange?.();
+          }}
+        />
+      ) : null}
+      {editEvent ? (
+        <EditEventModal
+          event={editEvent}
+          onClose={() => setEditEvent(null)}
+          onSaved={async () => {
+            setEditEvent(null);
             await onChange?.();
           }}
         />
@@ -215,6 +237,103 @@ function AddEventModal({ onClose, onSaved }) {
             disabled={busy}
           >
             Add
+          </button>
+          <button className="tan-btn" type="button" onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EditEventModal({ event, onClose, onSaved }) {
+  const [date, setDate] = useState(() => dateParts(event.date) || "");
+  const [name, setName] = useState(event.name || "");
+  const [resourceType, setResourceType] = useState(
+    event.resource_type || EVENT_RESOURCE_TYPES[0]
+  );
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError("Name is required.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await api.updateEvent(event.id, {
+        date,
+        name: trimmed,
+        resource_type: resourceType,
+      });
+      await onSaved();
+    } catch (err) {
+      setError(err.message || "Could not update the event.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal" onClick={(clickEvent) => clickEvent.stopPropagation()}>
+        <div className="head-with-help">
+          <h3>Edit event</h3>
+          <HelpTip
+            title="Edit event"
+            steps={[
+              "Change the date, name, or resource type.",
+              "Only Ramulica can edit events.",
+            ]}
+          />
+        </div>
+        <label className="field">
+          <span>Date</span>
+          <input
+            className="cell-input"
+            type="date"
+            value={date}
+            onChange={(clickEvent) => setDate(clickEvent.target.value)}
+          />
+        </label>
+        <label className="field" style={{ marginTop: 10 }}>
+          <span>Name</span>
+          <input
+            className="cell-input"
+            value={name}
+            onChange={(clickEvent) => setName(clickEvent.target.value)}
+            placeholder="Event name"
+            autoFocus
+          />
+        </label>
+        <p className="muted" style={{ margin: "12px 0 6px" }}>
+          Resource
+        </p>
+        <div className="filter-chips">
+          {EVENT_RESOURCE_TYPES.map((type) => (
+            <button
+              key={type}
+              className={resourceType === type ? "gold-btn" : "tan-btn"}
+              type="button"
+              onClick={() => setResourceType(type)}
+            >
+              {type}
+            </button>
+          ))}
+        </div>
+        {error ? <p className="error">{error}</p> : null}
+        <div className="row-actions">
+          <button
+            className="gold-btn"
+            type="button"
+            onClick={save}
+            disabled={busy}
+          >
+            Save
           </button>
           <button className="tan-btn" type="button" onClick={onClose}>
             Cancel

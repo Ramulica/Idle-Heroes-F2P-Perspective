@@ -995,6 +995,69 @@
       "name": "Anniversary",
       "resource_type": "Scrolls",
       "sort_order": 20
+    },
+    {
+      "event_number": "18",
+      "date": "2026-07-17",
+      "name": "Inferno Trial",
+      "resource_type": "PO",
+      "sort_order": 21
+    },
+    {
+      "event_number": "19",
+      "date": "2026-08-13",
+      "name": "Qixi Festival",
+      "resource_type": "PO",
+      "sort_order": 22
+    },
+    {
+      "event_number": "20",
+      "date": "2026-08-29",
+      "name": "Trans Erskor Event",
+      "resource_type": "Scrolls",
+      "sort_order": 23
+    },
+    {
+      "event_number": "21",
+      "date": "2026-09-25",
+      "name": "Feast of Gluttony / Lathia Release",
+      "resource_type": "Scrolls",
+      "sort_order": 24
+    },
+    {
+      "event_number": "22",
+      "date": "2026-10-02",
+      "name": "RNG Celebration v4",
+      "resource_type": "PO",
+      "sort_order": 25
+    },
+    {
+      "event_number": "23",
+      "date": "2026-10-16",
+      "name": "Dig for Treasure/ trans Lethia",
+      "resource_type": "Scrolls",
+      "sort_order": 26
+    },
+    {
+      "event_number": "24",
+      "date": "2026-10-30",
+      "name": "Grand Holloween Parade",
+      "resource_type": "PO",
+      "sort_order": 27
+    },
+    {
+      "event_number": "25",
+      "date": "2026-11-20",
+      "name": "Thanksgiving / Leosvargen Release",
+      "resource_type": "Scrolls",
+      "sort_order": 28
+    },
+    {
+      "event_number": "26",
+      "date": "2026-11-27",
+      "name": "Black Friday",
+      "resource_type": "PO",
+      "sort_order": 29
     }
   ],
   "sg_table": [

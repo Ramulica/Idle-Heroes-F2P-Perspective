@@ -134,4 +134,9 @@ export const api = {
     }),
   createEvent: (payload) =>
     request("/api/events/", { method: "POST", body: JSON.stringify(payload) }),
+  updateEvent: (id, payload) =>
+    request(`/api/events/${id}/`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
 };
