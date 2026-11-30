@@ -1,6 +1,6 @@
 /**
  * Idle Heroes Auction House accounting:
- * biddings → bag (7d cooldown) → listing (6h cool + 2d auction) → history.
+ * biddings → bag (7d cooldown) → listing (6h warmup inside 2d window) → history.
  * 5% sell commission. Pricing learns from sold / failed tries.
  * Copy ranks / % rolls reuse Stat Calculator awakening tables.
  */
@@ -79,7 +79,10 @@ export const STORAGE_KEY = "ih-auction-house";
 export const SELL_COMMISSION = 0.05; // 5%
 export const BUY_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 export const LIST_WARMUP_MS = 6 * 60 * 60 * 1000;
+/** Total listing window from listedAt (warmup is the first 6h inside this). */
 export const LIST_AUCTION_MS = 2 * 24 * 60 * 60 * 1000;
+/** Relist suggest must stay under the last failed list × this. */
+export const FAIL_RELIST_HAIRCUT = 0.94;
 export const STALE_LIST_MS = 36 * 60 * 60 * 1000; // default / Q<0.60 patience
 /** After this hold, stale discounts may cut into target margin (toxic liquidation). */
 export const TOXIC_HOLD_MS = 14 * 24 * 60 * 60 * 1000;
@@ -515,11 +518,17 @@ export function normalizeCopy(raw, stage) {
       raw.outcome === "sold" ||
       raw.outcome === "discarded" ||
       raw.outcome === "bid_failed" ||
-      raw.outcome === "list_failed"
+      raw.outcome === "list_failed" ||
+      raw.outcome === "bought"
         ? raw.outcome
         : stage === "history"
           ? "sold"
           : null,
+    /** Links History purchase/fail rows to the live bag/listing copy id. */
+    inventoryId:
+      typeof raw.inventoryId === "string" && raw.inventoryId
+        ? raw.inventoryId
+        : null,
     // bid-fail analysis snapshot (optional)
     failPrice: Math.max(0, Number(raw.failPrice) || 0),
     pushVerdict:
@@ -591,7 +600,7 @@ export function normalizeAuctionState(raw) {
   }
   // Sync visible margin knobs from strategy when user hasn't customized oddly —
   // keep stored values; strategy applies at evaluate time.
-  return {
+  const state = {
     settings,
     heroSetups: normalizeHeroSetups(raw.heroSetups, knownIds, raw.heroPrefs),
     catalogPresets: normalizeCatalogPresets(raw.catalogPresets),
@@ -608,6 +617,61 @@ export function normalizeAuctionState(raw) {
       .map((c) => normalizeCopy(c, "history"))
       .filter(Boolean),
   };
+  return ensurePurchaseHistory(state);
+}
+
+/**
+ * History snapshot for a purchase — AH sold that copy at buyPrice.
+ * Live bag/listing keeps the same stats under inventoryId.
+ */
+export function purchaseHistoryEntry(row, buyPrice, boughtAtIso) {
+  const price = Math.max(0, Number(buyPrice) || Number(row?.buyPrice) || 0);
+  const when = boughtAtIso || row?.boughtAt || nowIso();
+  if (!(price > 0) || !row) return null;
+  return normalizeCopy(
+    {
+      ...row,
+      id: newId(),
+      inventoryId: row.id,
+      buyPrice: price,
+      boughtAt: when,
+      soldAt: when,
+      soldPrice: 0,
+      failPrice: 0,
+      listPrice: 0,
+      listedAt: null,
+      tries: [],
+      outcome: "bought",
+      stage: "history",
+    },
+    "history"
+  );
+}
+
+/**
+ * Backfill History "bought" rows for every bag/listing purchase that never
+ * got logged (older saves). Every past copy transaction should appear in History.
+ */
+export function ensurePurchaseHistory(state) {
+  if (!state || typeof state !== "object") return state;
+  const history = [...(state.history || [])];
+  const linked = new Set(
+    history
+      .filter((h) => h.outcome === "bought" && h.inventoryId)
+      .map((h) => h.inventoryId)
+  );
+  const missing = [];
+  for (const row of [...(state.bag || []), ...(state.listings || [])]) {
+    if (!row?.id || (Number(row.buyPrice) || 0) <= 0) continue;
+    if (linked.has(row.id)) continue;
+    const entry = purchaseHistoryEntry(row, row.buyPrice, row.boughtAt);
+    if (entry) {
+      missing.push(entry);
+      linked.add(row.id);
+    }
+  }
+  if (!missing.length) return state;
+  return { ...state, history: [...missing, ...history] };
 }
 
 export function readAuctionState() {
@@ -786,6 +850,36 @@ export function failedTriesForHero(copy, bag, listings, history) {
   return tries.sort((a, b) => b.price - a.price);
 }
 
+/**
+ * Last failed list that should cap the next suggest — this copy's newest try
+ * first, then the newest similar-hero fail. Never suggest above this × haircut.
+ */
+export function latestFailRelistCap(copy, fails) {
+  const stamp = (iso) => {
+    const t = iso ? new Date(iso).getTime() : NaN;
+    return Number.isFinite(t) ? t : 0;
+  };
+  const own = [...(copy?.tries || [])]
+    .map((t) => ({
+      price: Math.max(0, Number(t?.price) || 0),
+      at: t?.at || null,
+    }))
+    .filter((t) => t.price > 0)
+    .sort((a, b) => stamp(b.at) - stamp(a.at));
+  if (own[0]) {
+    return Math.floor(own[0].price * FAIL_RELIST_HAIRCUT);
+  }
+  if (copy?.unsoldLogged) {
+    const listed = Math.max(0, Number(copy.listPrice) || 0);
+    if (listed > 0) return Math.floor(listed * FAIL_RELIST_HAIRCUT);
+  }
+  const pool = [...(fails || [])]
+    .filter((f) => (Number(f?.price) || 0) > 0)
+    .sort((a, b) => stamp(b.at) - stamp(a.at));
+  if (pool[0]) return Math.floor(pool[0].price * FAIL_RELIST_HAIRCUT);
+  return null;
+}
+
 function listFailedHistoryEntry(row, failPrice, failedAtIso) {
   const price = Math.max(0, Number(failPrice) || Number(row.listPrice) || 0);
   if (!(price > 0)) return null;
@@ -795,6 +889,7 @@ function listFailedHistoryEntry(row, failPrice, failedAtIso) {
     {
       ...row,
       id: newId(),
+      inventoryId: row.id,
       stage: "history",
       outcome: "list_failed",
       failPrice: price,
@@ -860,25 +955,59 @@ function logUnsoldListing(state, row, failPrice, failedAtIso) {
  * Solds + bid clears for this hero whose event time falls in [fromMs, toMs].
  * Used to detect dead ("unlucky") listing windows vs true price rejection.
  */
-export function heroMarketEventsBetween(heroId, history, fromMs, toMs) {
+/**
+ * Any logged transaction in [from,to] for this hero counts as market activity:
+ * buys (bag/listings), solds, bid fails, list fails, discards.
+ * `stateOrHistory` accepts full state or a bare history array (legacy).
+ */
+export function heroMarketEventsBetween(heroId, stateOrHistory, fromMs, toMs) {
   if (!heroId || !Number.isFinite(fromMs) || !Number.isFinite(toMs)) return 0;
   const lo = Math.min(fromMs, toMs);
   const hi = Math.max(fromMs, toMs);
+  const state = Array.isArray(stateOrHistory)
+    ? { history: stateOrHistory, bag: [], listings: [] }
+    : stateOrHistory || {};
   let n = 0;
-  for (const h of Array.isArray(history) ? history : []) {
+  const inWindow = (iso) => {
+    const t = iso ? new Date(iso).getTime() : NaN;
+    return Number.isFinite(t) && t >= lo && t <= hi;
+  };
+  for (const row of [...(state.bag || []), ...(state.listings || [])]) {
+    if (row?.heroId !== heroId) continue;
+    if ((Number(row.buyPrice) || 0) <= 0) continue;
+    if (inWindow(row.boughtAt || row.listedAt)) n += 1;
+  }
+  for (const h of state.history || []) {
     if (h?.heroId !== heroId) continue;
-    if (h.outcome !== "sold" && h.outcome !== "bid_failed") continue;
-    const t = new Date(
-      h.soldAt || h.boughtAt || h.listedAt || 0
-    ).getTime();
-    if (!Number.isFinite(t)) continue;
-    if (t >= lo && t <= hi) n += 1;
+    if (
+      h.outcome === "sold" ||
+      h.outcome === "bid_failed" ||
+      h.outcome === "bought"
+    ) {
+      if (inWindow(h.soldAt || h.boughtAt || h.listedAt)) n += 1;
+    } else if (h.outcome === "list_failed") {
+      if (
+        (Number(h.failPrice) || Number(h.listPrice) || 0) > 0 &&
+        inWindow(h.soldAt || h.listedAt)
+      ) {
+        n += 1;
+      }
+    } else if (h.outcome === "discarded") {
+      if ((Number(h.buyPrice) || 0) > 0 && inWindow(h.soldAt || h.boughtAt)) {
+        n += 1;
+      }
+    }
   }
   return n;
 }
 
-/** True when no sold/clear activity happened during a listing window. */
-export function isUnluckyListingPeriod(heroId, history, listedAtIso, endIsoOrMs) {
+/** True when no sold/clear/buy activity happened during a listing window. */
+export function isUnluckyListingPeriod(
+  heroId,
+  stateOrHistory,
+  listedAtIso,
+  endIsoOrMs
+) {
   const from = listedAtIso ? new Date(listedAtIso).getTime() : NaN;
   const to =
     typeof endIsoOrMs === "number"
@@ -887,7 +1016,7 @@ export function isUnluckyListingPeriod(heroId, history, listedAtIso, endIsoOrMs)
         ? new Date(endIsoOrMs).getTime()
         : NaN;
   if (!Number.isFinite(from) || !Number.isFinite(to)) return false;
-  return heroMarketEventsBetween(heroId, history, from, to) === 0;
+  return heroMarketEventsBetween(heroId, stateOrHistory, from, to) === 0;
 }
 
 /**
@@ -906,26 +1035,108 @@ export function stalePatienceForQuality(quality) {
 }
 
 /**
- * Lost auctions — that copy sold/cleared at this buy price (who won is irrelevant).
- * Same-hero clears always count; distance only weights how hard they pull Suggest.
+ * Buy-side market prints for this hero. Every transaction is data:
+ *   - history bought           → you bought (preferred; also in bag/listing)
+ *   - bag / listing buyPrice   → fallback if History buy row missing
+ *   - bid_failed failPrice     → auction cleared (you lost)
+ *   - sold / discarded buyPrice → purchase leg (skipped if bought row exists)
+ * Distance only weights how hard each print pulls Max/Suggest.
+ * Excludes `copy` itself so a bag card is not its own circular clear.
+ */
+export function marketClearsForHero(copy, state) {
+  const heroId = copy?.heroId;
+  if (!heroId) return [];
+  const selfId = copy?.id || null;
+  const out = [];
+  const seenInventory = new Set();
+  if (selfId) seenInventory.add(selfId);
+
+  const push = (row, price, source, inventoryKey = null) => {
+    if (!row || row.heroId !== heroId) return;
+    if (selfId && row.id === selfId) return;
+    const inv = inventoryKey || row.inventoryId || null;
+    if (inv && seenInventory.has(inv)) return;
+    const p = Math.max(0, Number(price) || 0);
+    if (!(p > 0)) return;
+    if (inv) seenInventory.add(inv);
+    out.push({
+      row,
+      price: p,
+      dist: statDistance(copy, row),
+      source,
+      pushVerdict: row.pushVerdict || null,
+    });
+  };
+
+  // History purchases first — canonical buy prints.
+  for (const h of state?.history || []) {
+    if (h.heroId !== heroId) continue;
+    if (h.outcome === "bought") {
+      push(h, h.buyPrice, "buy", h.inventoryId || h.id);
+    }
+  }
+  for (const row of state?.bag || []) {
+    push(row, row.buyPrice, "buy", row.id);
+  }
+  for (const row of state?.listings || []) {
+    push(row, row.buyPrice, "buy", row.id);
+  }
+  for (const h of state?.history || []) {
+    if (h.heroId !== heroId) continue;
+    if (h.outcome === "bid_failed") {
+      push(h, h.failPrice || h.buyPrice, "bid_failed", h.id);
+    } else if (h.outcome === "sold" && (Number(h.buyPrice) || 0) > 0) {
+      push(h, h.buyPrice, "sold_buy", h.inventoryId || h.id);
+    } else if (h.outcome === "discarded" && (Number(h.buyPrice) || 0) > 0) {
+      push(h, h.buyPrice, "discarded", h.inventoryId || h.id);
+    }
+  }
+  return out.sort((a, b) => a.dist - b.dist || b.price - a.price);
+}
+
+/**
+ * Lost auctions only (legacy helper). Prefer marketClearsForHero — buys count too.
  */
 export function lostBidsForHero(copy, history) {
-  const list = Array.isArray(history) ? history : [];
-  return list
-    .filter(
-      (h) =>
-        h.heroId === copy?.heroId &&
-        h.outcome === "bid_failed" &&
-        (Number(h.failPrice) || Number(h.buyPrice) || 0) > 0
-    )
-    .map((h) => {
-      const price = Math.max(
-        0,
-        Number(h.failPrice) || Number(h.buyPrice) || 0
-      );
-      return { row: h, price, dist: statDistance(copy, h) };
-    })
-    .sort((a, b) => a.dist - b.dist || b.price - a.price);
+  return marketClearsForHero(copy, { history: history || [], bag: [], listings: [] })
+    .filter((x) => x.source === "bid_failed")
+    .map(({ row, price, dist }) => ({ row, price, dist }));
+}
+
+/** How many logged market events this hero has (buys, solds, fails). */
+export function countHeroMarketEvents(heroId, state) {
+  if (!heroId) return 0;
+  let n = 0;
+  const boughtInventory = new Set();
+  for (const h of state?.history || []) {
+    if (h?.heroId !== heroId) continue;
+    if (h.outcome === "bought" && (Number(h.buyPrice) || 0) > 0) {
+      n += 1;
+      if (h.inventoryId) boughtInventory.add(h.inventoryId);
+    } else if (h.outcome === "sold") {
+      n += 1;
+    } else if (
+      h.outcome === "bid_failed" &&
+      (Number(h.failPrice) || Number(h.buyPrice) || 0) > 0
+    ) {
+      n += 1;
+    } else if (
+      h.outcome === "list_failed" &&
+      (Number(h.failPrice) || Number(h.listPrice) || 0) > 0
+    ) {
+      n += 1;
+    } else if (h.outcome === "discarded" && (Number(h.buyPrice) || 0) > 0) {
+      // Purchase already counted via bought row when present.
+      if (!(h.inventoryId && boughtInventory.has(h.inventoryId))) n += 1;
+    }
+  }
+  // Legacy bag/listing buys with no History bought row yet.
+  for (const row of [...(state?.bag || []), ...(state?.listings || [])]) {
+    if (row?.heroId !== heroId || (Number(row.buyPrice) || 0) <= 0) continue;
+    if (boughtInventory.has(row.id)) continue;
+    n += 1;
+  }
+  return n;
 }
 
 /**
@@ -1219,19 +1430,8 @@ export function bagPeerAnchors(copy, state = null) {
 
 export function flipMarketPhase(copy, state) {
   const settings = { ...defaultSettings(), ...(state?.settings || {}) };
-  const hist = Array.isArray(state?.history) ? state.history : [];
-  let n = 0;
-  for (const h of hist) {
-    if (h.heroId !== copy?.heroId) continue;
-    if (h.outcome === "sold") n += 1;
-    else if (
-      h.outcome === "bid_failed" &&
-      (Number(h.failPrice) || Number(h.buyPrice) || 0) > 0
-    ) {
-      // Clear = market paid that price for that copy — counts as market data.
-      n += 1;
-    }
-  }
+  // Buys, solds, bid fails, list fails, discards — every transaction counts.
+  const n = countHeroMarketEvents(copy?.heroId, state);
   const gate = Math.max(1, Number(settings.bootstrapSales) || 8);
   if (n < Math.max(3, Math.ceil(gate * 0.4))) return "cold";
   if (n < gate) return "building";
@@ -1425,12 +1625,26 @@ export function evaluateFlip(
     state?.listings,
     state?.history
   );
-  const lostBids = lostBidsForHero(copy, state?.history);
+  // Buys + bid fails + purchase legs of sold/discarded — all buy-side clears.
+  const lostBids = marketClearsForHero(copy, state);
   const difficulty = sellDifficultyFrom(related, fails);
   const twinLost = lostBids.filter((x) => x.dist <= 2.2);
   const closeLost = lostBids.filter((x) => x.dist <= 3.8);
-  // Market events: your solds + any clear (someone bought that copy at that price).
-  const marketSamples = samples + lostBids.length;
+  const selfBuy = Math.max(0, Number(copy?.buyPrice) || 0);
+  const buyClearCount =
+    lostBids.filter(
+      (x) =>
+        x.source === "buy" ||
+        x.source === "sold_buy" ||
+        x.source === "discarded"
+    ).length + (selfBuy > 0 ? 1 : 0);
+  const bidFailClearCount = lostBids.filter(
+    (x) => x.source === "bid_failed"
+  ).length;
+  // Market events: solds + every buy-side clear. Own buy counts too
+  // (this copy sold on AH when you bought it — never "No data" after Bought for…).
+  const marketSamples =
+    samples + lostBids.length + (selfBuy > 0 ? 1 : 0);
 
   let expectedSell = null;
   if (related.length) {
@@ -1442,7 +1656,8 @@ export function evaluateFlip(
     if (mean != null) expectedSell = Math.round(mean);
   }
 
-  // Bid-failed clear = that copy sold at failPrice. Feeds list + Max/Suggest.
+  // Buy-side clears (your buys / lost auctions / prior purchase prices).
+  // Feeds list + Max/Suggest — a buy means the AH sold that copy at that price.
   if (lostBids.length) {
     const pool = (
       twinLost.length
@@ -1484,12 +1699,12 @@ export function evaluateFlip(
       fail.listedAt ||
       (failAt
         ? new Date(
-            new Date(failAt).getTime() - LIST_WARMUP_MS - LIST_AUCTION_MS
+            new Date(failAt).getTime() - LIST_AUCTION_MS
           ).toISOString()
         : null);
     const unlucky = isUnluckyListingPeriod(
       copy?.heroId,
-      state?.history,
+      state,
       failListed,
       failAt || now
     );
@@ -1501,7 +1716,7 @@ export function evaluateFlip(
     break;
   }
   if (activeFailCeiling && expectedSell != null) {
-    const cap = Math.floor(activeFailCeiling.price * 0.94);
+    const cap = Math.floor(activeFailCeiling.price * FAIL_RELIST_HAIRCUT);
     if (cap > 0) expectedSell = Math.min(expectedSell, cap);
   } else if (
     activeFailCeiling &&
@@ -1570,7 +1785,7 @@ export function evaluateFlip(
     const auctionStart = listed + LIST_WARMUP_MS;
     const listingUnlucky = isUnluckyListingPeriod(
       copy?.heroId,
-      state?.history,
+      state,
       copy.listedAt,
       now
     );
@@ -1612,6 +1827,20 @@ export function evaluateFlip(
   const liveUndercutPrice = liveSqueeze.liveUndercutPrice;
   const liveMatchCount = liveSqueeze.liveMatchCount;
   const suggestListBeforeLive = liveSqueeze.suggestListBeforeLive;
+
+  // Hard cap after peers / floor / uplift / live — a failed list must never
+  // push the next suggest higher than what already did not sell.
+  const failRelistCap = latestFailRelistCap(copy, fails);
+  let failCapApplied = false;
+  if (
+    failRelistCap != null &&
+    failRelistCap > 0 &&
+    suggestList != null &&
+    suggestList > failRelistCap
+  ) {
+    suggestList = failRelistCap;
+    failCapApplied = true;
+  }
 
   const confidence = Math.min(
     1,
@@ -1706,15 +1935,21 @@ export function evaluateFlip(
     `Catalog · ${pref.name || "setup"} · Imp ${importance}/10 · pref ${Math.round(prefMatch * 100)}% · flats ${flatRankLabel(pref.flatRank)}`
   );
   if (marketSamples === 0) {
-    reasons.push("No solds or clears yet — grade leans on catalog + Attack/%");
+    reasons.push(
+      "No buys, solds, or clears yet — grade leans on catalog + Attack/%"
+    );
   } else {
     reasons.push(
       `${samples} sold · ${lostBids.length} clear${
         lostBids.length === 1 ? "" : "s"
-      } · ${close.length} close sold · sell looks ${difficulty}`
+      } (${buyClearCount} buy · ${bidFailClearCount} bid-fail) · ${close.length} close sold · sell looks ${difficulty}`
     );
   }
-  if (activeFailCeiling) {
+  if (failCapApplied && failRelistCap != null) {
+    reasons.push(
+      `Failed list — next suggest capped at ${formatSg(failRelistCap)} SG (below last unsold)`
+    );
+  } else if (activeFailCeiling) {
     reasons.push(
       `Failed list ceiling near ${formatSg(activeFailCeiling.price)} SG`
     );
@@ -1751,8 +1986,12 @@ export function evaluateFlip(
     const pushN = lostBids.filter(
       (x) => x.row.pushVerdict === "should_push"
     ).length;
+    const srcLabel =
+      top.source === "buy" || top.source === "sold_buy" || top.source === "discarded"
+        ? "your buy"
+        : "bid-fail clear";
     reasons.push(
-      `Market cleared near ${formatSg(top.price)} SG for ${
+      `Market ${srcLabel} near ${formatSg(top.price)} SG for ${
         top.dist <= 2.2 ? "near-identical" : top.dist <= 3.8 ? "similar" : "this hero"
       } stats${pushN ? ` · ${pushN} “should have pushed”` : ""}`
     );
@@ -1819,7 +2058,12 @@ export function evaluateFlip(
     prefMatch >= 0.35
   ) {
     grade = "strong";
-    label = samples === 0 ? "Strong (from clears)" : "Strong buy";
+    label =
+      samples === 0
+        ? buyClearCount > 0
+          ? "Strong (from buys)"
+          : "Strong (from clears)"
+        : "Strong buy";
     tone = "good";
   } else if (
     expectedMarginPct != null &&
@@ -1828,19 +2072,29 @@ export function evaluateFlip(
     qualityOk
   ) {
     grade = "buy";
-    label = samples === 0 ? "Buy (from clears)" : "Buy";
+    label =
+      samples === 0
+        ? buyClearCount > 0
+          ? "Buy (from buys)"
+          : "Buy (from clears)"
+        : "Buy";
     tone = "good";
   } else if (
     expectedMarginPct != null &&
     expectedMarginPct >= targetMarginPct - 6
   ) {
     grade = "ok";
-    label = samples === 0 ? "Thin (from clears)" : "Thin";
+    label =
+      samples === 0
+        ? buyClearCount > 0
+          ? "Thin (from buys)"
+          : "Thin (from clears)"
+        : "Thin";
     tone = "warn";
   } else if (samples === 0 && lostBids.length > 0 && suggestBid != null) {
-    // Have clear price(s) even if margin looks tight — still not "No data".
+    // Have buy/clear price(s) even if margin looks tight — still not "No data".
     grade = "ok";
-    label = "Priced from clears";
+    label = buyClearCount > 0 ? "Priced from buys" : "Priced from clears";
     tone = "warn";
   } else {
     grade = "skip";
@@ -1875,6 +2129,8 @@ export function evaluateFlip(
     samples,
     marketSamples,
     lostBidCount: lostBids.length,
+    buyClearCount,
+    bidFailClearCount,
     closeSamples: close.length,
     expectedSell: suggestList,
     maxBid,
@@ -1893,6 +2149,7 @@ export function evaluateFlip(
     reasons,
     related: related.slice(0, 5).map((r) => r.row),
     failedTries: fails.slice(0, 5),
+    failRelistCap,
     lostBids: lostBids.slice(0, 5).map((x) => ({
       price: x.price,
       dist: x.dist,
@@ -1914,12 +2171,20 @@ export function suggestListPrice(
 ) {
   const flip = evaluateFlip(copy, state, now, liveMarketState);
   const floor = flip.floor || minListPrice(copy.buyPrice, state?.settings);
-  const suggested = Math.max(floor, flip.suggestList || floor);
+  let suggested = Math.max(floor, flip.suggestList || floor);
+  const failCap =
+    flip.failRelistCap != null
+      ? flip.failRelistCap
+      : latestFailRelistCap(copy, flip.failedTries);
+  if (failCap != null && failCap > 0) {
+    suggested = Math.min(suggested, failCap);
+  }
   return {
     floor,
     suggested,
     related: flip.related,
     failedTries: flip.failedTries,
+    failRelistCap: failCap,
     liveUndercutApplied: Boolean(flip.liveUndercutApplied),
     liveCompetitorBuyout: flip.liveCompetitorBuyout,
     liveUndercutPrice: flip.liveUndercutPrice,
@@ -1934,8 +2199,9 @@ export function flipBootstrapPlan(settings) {
   const strat = strategyOf(s);
   return [
     ...strat.plan,
-    `History phases still apply: cold → building (until ${s.bootstrapSales} sold/hero) → mature. Log Sold, Bid failed, and failed lists every time.`,
-    "Bid failed: enter the clear price — calculator treats it as a buy-cost counterfactual (should you have pushed?) and feeds lost-bid comps into Max/Suggest.",
+    `History phases still apply: cold → building (until ${s.bootstrapSales} events/hero) → mature. Every buy, sold, bid fail, and list fail counts.`,
+    "Bought for… is market data: that copy sold on the AH at your buy price — it feeds Max/Suggest for the next similar copy of that hero.",
+    "Bid failed: enter the clear price — counterfactual (should you have pushed?) and buy-side comps into Max/Suggest.",
     "Catalog: set each hero’s preferred % order, flat priority (Attack/HP/Speed), and importance 1–10 — strategies read those.",
     "Hammers are scarce: prefer copies that already match prefs. Only Meta Sniper leans on hammers for importance 8+ near-misses.",
   ];
@@ -1951,8 +2217,9 @@ export function listingPhases(copy, now = Date.now()) {
     return { phase: "none", auctionEndsAt: null, warmupEndsAt: null };
   }
   const listed = new Date(copy.listedAt).getTime();
+  // 2-day total window from list; first 6h are warmup (no extra 6h after).
   const warmupEndsAt = listed + LIST_WARMUP_MS;
-  const auctionEndsAt = listed + LIST_WARMUP_MS + LIST_AUCTION_MS;
+  const auctionEndsAt = listed + LIST_AUCTION_MS;
   let phase = "warmup";
   if (now >= auctionEndsAt) phase = "ended";
   else if (now >= warmupEndsAt) phase = "auction";
@@ -2017,10 +2284,11 @@ export function copyAlerts(copy, state, now = Date.now()) {
         text: `On auction · ${formatDuration(left)} left @ ${formatSg(copy.listPrice)} SG`,
       });
     } else if (phase === "ended") {
+      const tip = suggestListPrice(copy, state, now);
       alerts.push({
         type: "ended",
         tone: "warn",
-        text: "Auction ended unsold — List again, Sold for…, or ✕ to bag",
+        text: `Listing failed — List again (suggest ${formatSg(tip.suggested)} SG), Sold for…, or ✕`,
       });
     }
     if (sitting) {
@@ -2254,6 +2522,10 @@ export function returnBagToBidding(state, id) {
     ...state,
     bag: state.bag.filter((c) => c.id !== id),
     biddings: [back, ...(state.biddings || [])],
+    // Undo accidental buy — drop the History purchase snapshot too.
+    history: (state.history || []).filter(
+      (h) => !(h.outcome === "bought" && h.inventoryId === id)
+    ),
   };
 }
 
@@ -2322,19 +2594,25 @@ export function failBidding(state, id, failPrice, failedAtIso) {
 export function buyBidding(state, id, buyPrice, boughtAtIso) {
   const row = (state.biddings || []).find((c) => c.id === id);
   if (!row) return state;
+  const when = boughtAtIso || nowIso();
   const bought = normalizeCopy(
     {
       ...row,
       buyPrice,
-      boughtAt: boughtAtIso || nowIso(),
+      boughtAt: when,
       stage: "bag",
     },
     "bag"
   );
+  if (!bought) return state;
+  const hist = purchaseHistoryEntry(bought, buyPrice, when);
   return {
     ...state,
     biddings: state.biddings.filter((c) => c.id !== id),
     bag: [bought, ...(state.bag || [])],
+    history: hist
+      ? [hist, ...(state.history || [])]
+      : state.history || [],
   };
 }
 
@@ -2407,9 +2685,7 @@ export function expireListingTimer(state, id, now = Date.now()) {
   if (!alreadyEnded) {
     listing = {
       ...listing,
-      listedAt: new Date(
-        now - LIST_WARMUP_MS - LIST_AUCTION_MS - 60_000
-      ).toISOString(),
+      listedAt: new Date(now - LIST_AUCTION_MS - 60_000).toISOString(),
     };
   }
   const next = normalizeCopy(listing, "listing");
@@ -2474,6 +2750,7 @@ export function sellListing(state, id, soldPrice, soldAtIso) {
   const sold = normalizeCopy(
     {
       ...row,
+      inventoryId: row.id,
       soldPrice,
       soldAt: soldAtIso || nowIso(),
       outcome: "sold",
@@ -2484,7 +2761,7 @@ export function sellListing(state, id, soldPrice, soldAtIso) {
   return {
     ...state,
     listings: state.listings.filter((c) => c.id !== id),
-    history: [sold, ...(state.history || [])],
+    history: sold ? [sold, ...(state.history || [])] : state.history || [],
   };
 }
 
@@ -2494,6 +2771,7 @@ export function discardBag(state, id) {
   const dead = normalizeCopy(
     {
       ...row,
+      inventoryId: row.id,
       outcome: "discarded",
       soldAt: nowIso(),
       soldPrice: 0,
@@ -2504,7 +2782,7 @@ export function discardBag(state, id) {
   return {
     ...state,
     bag: state.bag.filter((c) => c.id !== id),
-    history: [dead, ...(state.history || [])],
+    history: dead ? [dead, ...(state.history || [])] : state.history || [],
   };
 }
 

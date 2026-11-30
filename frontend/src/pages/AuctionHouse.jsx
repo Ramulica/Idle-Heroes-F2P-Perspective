@@ -1499,7 +1499,8 @@ export default function AuctionHouse() {
             />
           </label>
           <p className="muted">
-            6h warmup, then 2 days of bidding. You receive ~{" "}
+            2-day listing (first 6h warmup). Timer ends → List again — no
+            auto-restart. You receive ~{" "}
             <Sg
               value={netFromListPrice(
                 Number(picker.price) || tip.suggested
@@ -1583,6 +1584,7 @@ export default function AuctionHouse() {
       const bonuses = auctionBonusList(copy).filter((b) => b?.stat);
       const bidFailed = copy.outcome === "bid_failed";
       const listFailed = copy.outcome === "list_failed";
+      const wasBought = copy.outcome === "bought";
       const clearPrice = bidFailed
         ? Math.max(0, Number(copy.failPrice) || Number(copy.buyPrice) || 0)
         : 0;
@@ -1608,7 +1610,9 @@ export default function AuctionHouse() {
               ? "Bid failed · copy stats"
               : listFailed
                 ? `Not sold for ${formatSg(unsoldPrice)} SG`
-                : "History · copy stats"
+                : wasBought
+                  ? "Bought · copy stats"
+                  : "History · copy stats"
           }
           onClose={() => setPicker(null)}
         >
@@ -1630,9 +1634,11 @@ export default function AuctionHouse() {
                     ? "Market cleared"
                     : listFailed
                       ? `Not sold for ${formatSg(unsoldPrice)} SG`
-                      : copy.outcome === "sold"
-                        ? "Sold"
-                        : "Discarded"}
+                      : wasBought
+                        ? "Bought"
+                        : copy.outcome === "sold"
+                          ? "Sold"
+                          : "Discarded"}
                 </strong>
                 <span className="muted">
                   {when ? formatWhen(when) : "—"}
@@ -1712,6 +1718,16 @@ export default function AuctionHouse() {
                     copies.
                   </p>
                 </>
+              ) : wasBought ? (
+                <>
+                  <p>
+                    Bought for <Sg value={copy.buyPrice || 0} />
+                  </p>
+                  <p className="muted ah-history-detail-note">
+                    Your buy is a market clear — AH sold this copy at that
+                    price. Feeds Max / Suggest for similar rolls.
+                  </p>
+                </>
               ) : copy.outcome === "sold" ? (
                 <>
                   <p>
@@ -1724,7 +1740,10 @@ export default function AuctionHouse() {
                   </p>
                 </>
               ) : (
-                <p className="muted">Discarded — not used as a price comp.</p>
+                <p className="muted">
+                  Discarded — buy price still counts as a market clear for
+                  similar copies.
+                </p>
               )}
             </div>
 
@@ -1753,7 +1772,7 @@ export default function AuctionHouse() {
                   "Settings: pick Safe Bootstrap, Volume Grinder, or Meta Sniper — margins, hammer strictness, and importance floors differ.",
                   "My Biddings grades use strategy + catalog + history comps (Attack/%). Never bid past Max bid.",
                   "Bid failed: log the clear price for that copy’s flats/% — it feeds Max/Suggest for similar rolls, and scores if you should have pushed.",
-                  "History: tap a row to see Attack / HP / Speed / %. Sold + bid-failed clears teach price suggestions.",
+                  "History: tap a row to see Attack / HP / Speed / %. Buys, solds, bid fails, and list fails all teach price suggestions.",
                   "Hammers are scarce: prefer copies that already match prefs. Log Sold and failed lists to teach ceilings.",
                 ]}
               />
@@ -1879,6 +1898,12 @@ export default function AuctionHouse() {
                               {flip.lostBidCount
                                 ? ` · ${flip.lostBidCount} clear${
                                     flip.lostBidCount === 1 ? "" : "s"
+                                  }${
+                                    flip.buyClearCount
+                                      ? ` (${flip.buyClearCount} buy${
+                                          flip.buyClearCount === 1 ? "" : "s"
+                                        })`
+                                      : ""
                                   }`
                                 : ""}
                             </span>
@@ -1897,8 +1922,8 @@ export default function AuctionHouse() {
                               </div>
                             ) : (
                               <p className="muted ah-card-date">
-                                No bid yet — need a sold or bid-failed clear for
-                                this hero
+                                No bid yet — need a buy, sold, or bid-failed
+                                clear for this hero
                               </p>
                             )}
                             {flip.suggestList != null ? (
@@ -2263,13 +2288,13 @@ export default function AuctionHouse() {
               <h2>History</h2>
               {!state.history.length ? (
                 <p className="muted">
-                  No sold / discarded / bid-failed / unsold-list copies yet.
+                  No buys / solds / discards / bid fails / unsold lists yet.
                 </p>
               ) : (
                 <div className="ah-table-wrap">
                   <p className="muted ah-history-hint-line">
-                    Tap a row to see Attack / HP / Speed / %. Bid-failed clears
-                    and unsold lists feed Max/Suggest for similar copies.
+                    Tap a row to see Attack / HP / Speed / %. Every buy, sold,
+                    bid fail, and unsold list feeds Max/Suggest.
                   </p>
                   <table className="ah-table">
                     <thead>
@@ -2286,6 +2311,7 @@ export default function AuctionHouse() {
                       {state.history.map((copy) => {
                         const bidFailed = copy.outcome === "bid_failed";
                         const listFailed = copy.outcome === "list_failed";
+                        const wasBought = copy.outcome === "bought";
                         const net =
                           copy.outcome === "sold"
                             ? netFromListPrice(copy.soldPrice)
@@ -2293,6 +2319,7 @@ export default function AuctionHouse() {
                         const hold =
                           !bidFailed &&
                           !listFailed &&
+                          !wasBought &&
                           copy.boughtAt &&
                           copy.soldAt
                             ? new Date(copy.soldAt) - new Date(copy.boughtAt)
@@ -2335,9 +2362,11 @@ export default function AuctionHouse() {
                                               copy.listPrice ||
                                               0
                                           )} SG`
-                                        : copy.outcome === "sold"
-                                          ? formatBonuses(copy)
-                                          : "Discarded"}
+                                        : wasBought
+                                          ? `Bought · ${formatBonuses(copy)}`
+                                          : copy.outcome === "sold"
+                                            ? formatBonuses(copy)
+                                            : "Discarded"}
                                   </div>
                                 </div>
                               </div>
@@ -2363,6 +2392,8 @@ export default function AuctionHouse() {
                                     copy.failPrice || copy.listPrice || 0
                                   )}
                                 </span>
+                              ) : wasBought ? (
+                                <span className="muted">In inventory</span>
                               ) : (
                                 "—"
                               )}
@@ -2378,6 +2409,8 @@ export default function AuctionHouse() {
                                 </span>
                               ) : listFailed ? (
                                 <span className="muted">Sell ceiling</span>
+                              ) : wasBought ? (
+                                <span className="muted">Market clear</span>
                               ) : (
                                 "—"
                               )}
@@ -2388,7 +2421,9 @@ export default function AuctionHouse() {
                                 ? `${uplift >= 0 ? "+" : ""}${uplift.toFixed(0)}%`
                                 : bidFailed && copy.maxBidAtFail
                                   ? `Max was ${formatSg(copy.maxBidAtFail)}`
-                                  : "—"}
+                                  : wasBought
+                                    ? formatWhen(copy.boughtAt)
+                                    : "—"}
                             </td>
                           </tr>
                         );
